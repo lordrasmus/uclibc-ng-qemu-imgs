@@ -46,3 +46,7 @@
 #   qemu-system-meta   e70161431a (on a77ea06d01): a GET/SET without a valid
 #                      base register crashed qemu in tcg_optimize instead of
 #                      giving the guest SIGILL
+#   qemu-system-ppc    73758c0358 (on 854424c589): SPE (e500) floating point
+#                      sets the SPEFSCR sticky bits, takes the data and
+#                      round interrupts (FRMC +/-inf truncates, the kernel
+#                      corrects), and a NaN converted to an integer is invalid
