@@ -1,0 +1,31 @@
+# kernel-ppc-e500.img -- Linux 6.1.60 for qemu's ppce500 machine, e500v2 (SPE)
+#
+# Built with toolchain-ppc-8548-gcc-8.5.0-npt-shared-hard (gcc 8.5.0, the
+# last gcc with SPE) from mpc85xx_defconfig plus the options the
+# uClibc-ng test suite needs; kernel-ppc-e500.config is the result.  No
+# patches.
+#
+#   make O=<obj> ARCH=powerpc CROSS_COMPILE=ppc-openadk-linux-uclibcspe- mpc85xx_defconfig
+#   scripts/kconfig/merge_config.sh -m -O <obj> <obj>/.config <fragment>
+#   make O=<obj> ARCH=powerpc CROSS_COMPILE=... olddefconfig vmlinux
+#   ppc-openadk-linux-uclibcspe-strip -o kernel-ppc-e500.img <obj>/vmlinux
+#
+# The fragment: CONFIG_PPC_QEMU_E500, CONFIG_MPC85xx_DS, CONFIG_SPE, the
+# 8250 console, PCI with CONFIG_VIRTIO_PCI and CONFIG_VIRTIO_BLK for the
+# root disk, and from kernel-ppc-mac99.config SYSVIPC, POSIX_MQUEUE,
+# HIGH_RES_TIMERS, FUTEX, EPOLL, SIGNALFD, TIMERFD, EVENTFD, AIO,
+# USERFAULTFD, INET/IPV6/UNIX, DEVTMPFS(_MOUNT), EXT2, INOTIFY_USER, TMPFS,
+# MEMFD_CREATE, KEYS; modules off.
+#
+# The rootfs is an ext2 disk on virtio-blk-pci:
+#
+#   qemu-system-ppc -M ppce500 -cpu e500v2 -m 512M -nographic -nic none \
+#     -kernel kernel.img \
+#     -drive if=none,id=hd,format=raw,file=rootfs.ext2 \
+#     -device virtio-blk-pci,drive=hd \
+#     -append "console=ttyS0 root=/dev/vda rootfstype=ext2 rw"
+#
+# Not -M mpc8544ds: the same kernel finds the disk there but hangs on the
+# first read, the PCI interrupt does not arrive.  -nic none, because the
+# board's default virtio-net card asks for efi-virtio.rom, which the static
+# qemu in qemu-bin/ does not carry.
