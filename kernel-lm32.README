@@ -43,6 +43,9 @@
 #                                      its parent's VMAs (BUG in add_vma_to_mm)
 #   kernel-lm32-irq-frame-argc.patch   an interrupt at a new program's _start
 #                                      overwrote argc on its stack with 0
+#   kernel-lm32-clone-tid.patch        clone() ignored parent_tidptr and
+#                                      child_tidptr (do_fork got NULL); now
+#                                      taken from r5 and r6
 #
 # Build:
 #
