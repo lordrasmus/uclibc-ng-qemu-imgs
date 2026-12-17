@@ -50,3 +50,8 @@
 #                      sets the SPEFSCR sticky bits, takes the data and
 #                      round interrupts (FRMC +/-inf truncates, the kernel
 #                      corrects), and a NaN converted to an integer is invalid
+#
+# Added on their own since:
+#   qemu-system-ppc64  1f47fbcb77 (on c1c7c43f81): -M pseries, with slof.bin
+#                      and vgabios-stdvga.bin built in; configured as above
+#                      with --target-list=ppc64-softmmu
