@@ -1,0 +1,23 @@
+# kernel-lm32-vintux.img -- Linux 6.18.71 (Vintux) for LatticeMico32 under qemu
+#
+# Runs on qemu-system-lm32 -M milkymist from the qemu fork (lordrasmus/qemu,
+# branch uclibc-ng), like kernel-lm32.img.  The image is the kernel's
+# simpleImage.milkymist_one (ELF, device tree built in).
+#
+#   qemu-system-lm32 -M milkymist -nographic -kernel kernel-lm32-vintux.img \
+#     -initrd rootfs.img.xz
+#
+# Source: https://github.com/wbx-github/vintux, branch vintux-6.18.y at
+# f55acc31d722d3fe081eb4bf3b35dc518b76a143.  The same tree, unpatched, is
+# linux-lm32-vintux-6.18.71.tar.xz in lordrasmus/toolchains; the CI installs
+# the uClibc-ng headers from it.
+#
+# Patch:
+#   kernel-lm32-vintux-flat-persistent.patch   every FLAT program but the
+#                                      first one was relocated wrongly
+#
+# Config: milkymist_defconfig plus RD_XZ.  Needs gcc >= 8; built with a plain
+# lm32-elf gcc 13.2.0 and binutils 2.41 (--without-headers --enable-languages=c),
+# the programs still come from the gcc 4.5.4 toolchain:
+#
+#   make ARCH=lm32 CROSS_COMPILE=lm32-elf- olddefconfig simpleImage.milkymist_one
