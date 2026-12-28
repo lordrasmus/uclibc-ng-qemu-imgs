@@ -46,6 +46,8 @@
 #   kernel-lm32-clone-tid.patch        clone() ignored parent_tidptr and
 #                                      child_tidptr (do_fork got NULL); now
 #                                      taken from r5 and r6
+#   kernel-lm32-siginfo.patch          SA_SIGINFO handlers got an unfilled
+#                                      siginfo, whatever lay on the stack
 #
 # Build:
 #
