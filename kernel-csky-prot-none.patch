@@ -1,0 +1,119 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ramin Moussavi <ramin.moussavi@yacoub.de>
+Date: Thu, 22 Oct 2026 22:52:20 +0200
+Subject: [PATCH] csky: mm: make PROT_NONE ptes present and drop stale hardware
+ bits
+
+csky keeps the hardware permission bits _PAGE_VALID and _PAGE_DIRTY
+next to the software bits _PAGE_READ, _PAGE_WRITE and _PAGE_PRESENT.
+Two things go wrong with PROT_NONE:
+
+pte_modify() keeps _PAGE_VALID and _PAGE_DIRTY, as _PAGE_CHG_MASK lets
+them through.  A page that was read and written before mprotect(PROT_NONE)
+or mprotect(PROT_READ) stays readable and writable for the MMU.  The
+kernel then writes into it without a fault: uClibc-ng's
+tst-ipc-ctl-buffers has semctl(), msgctl() and shmctl() with IPC_STAT
+fill a buffer on a PROT_NONE page, and instead of EFAULT the call
+succeeds.
+
+PAGE_NONE was _PAGE_PROT_NONE alone, a marker bit without
+_PAGE_PRESENT, so pte_present() is false for a PROT_NONE pte and the
+core mm takes it for a swap entry.  zap_pte_range() then counts such
+pages as swap entries on exit:
+
+  BUG: Bad rss-counter state mm:... type:MM_ANONPAGES val:3
+  BUG: Bad rss-counter state mm:... type:MM_SWAPENTS val:-3
+
+Make PAGE_NONE a present pte without read and write, as mips does, so
+pte_present() holds and pte_read()/pte_write() do not, and drop the
+now unused _PAGE_PROT_NONE.  Counting the marker as present instead is
+not enough: on abiv2 it is _PAGE_WRITE, so pte_write() would be true
+and ptep_set_wrprotect() on fork would clear it.  Derive _PAGE_VALID
+and _PAGE_DIRTY in pte_modify() from the new protection, as
+pte_mkyoung() and pte_mkdirty() do.
+
+With this tst-ipc-ctl-buffers passes and the rss-counter warnings are
+gone; the rest of the uClibc-ng test suite is unchanged under QEMU.
+
+Signed-off-by: Ramin Moussavi <ramin.moussavi@yacoub.de>
+---
+ arch/csky/abiv1/inc/abi/pgtable-bits.h |  2 --
+ arch/csky/abiv2/inc/abi/pgtable-bits.h |  2 --
+ arch/csky/include/asm/pgtable.h        | 24 +++++++++++++++++++++---
+ 3 files changed, 21 insertions(+), 7 deletions(-)
+
+diff --git a/arch/csky/abiv1/inc/abi/pgtable-bits.h b/arch/csky/abiv1/inc/abi/pgtable-bits.h
+index ae7a2f76dd424..fe2638d23eb78 100644
+--- a/arch/csky/abiv1/inc/abi/pgtable-bits.h
++++ b/arch/csky/abiv1/inc/abi/pgtable-bits.h
+@@ -26,8 +26,6 @@
+ #define _CACHE_CACHED		_PAGE_CACHE
+ #define _CACHE_UNCACHED		_PAGE_UNCACHE
+ 
+-#define _PAGE_PROT_NONE		_PAGE_READ
+-
+ /*
+  * Encode/decode swap entries and swap PTEs. Swap PTEs are all PTEs that
+  * are !pte_none() && !pte_present().
+diff --git a/arch/csky/abiv2/inc/abi/pgtable-bits.h b/arch/csky/abiv2/inc/abi/pgtable-bits.h
+index 526152bd21562..c0c81c675c9c5 100644
+--- a/arch/csky/abiv2/inc/abi/pgtable-bits.h
++++ b/arch/csky/abiv2/inc/abi/pgtable-bits.h
+@@ -26,8 +26,6 @@
+ #define _CACHE_CACHED		(_PAGE_CACHE | _PAGE_BUF)
+ #define _CACHE_UNCACHED		(0)
+ 
+-#define _PAGE_PROT_NONE		_PAGE_WRITE
+-
+ /*
+  * Encode/decode swap entries and swap PTEs. Swap PTEs are all PTEs that
+  * are !pte_none() && !pte_present().
+diff --git a/arch/csky/include/asm/pgtable.h b/arch/csky/include/asm/pgtable.h
+index bafcd5823531a..66238d4ce8fd9 100644
+--- a/arch/csky/include/asm/pgtable.h
++++ b/arch/csky/include/asm/pgtable.h
+@@ -52,7 +52,12 @@
+  */
+ #define _PAGE_BASE	(_PAGE_PRESENT | _PAGE_ACCESSED)
+ 
+-#define PAGE_NONE	__pgprot(_PAGE_PROT_NONE)
++/*
++ * PROT_NONE is a present pte without read or write: pte_present() holds,
++ * as the core mm expects, while neither the software nor the hardware
++ * permission bits allow an access.
++ */
++#define PAGE_NONE	__pgprot(_PAGE_PRESENT | _CACHE_CACHED)
+ #define PAGE_READ	__pgprot(_PAGE_BASE | _PAGE_READ | \
+ 				_CACHE_CACHED)
+ #define PAGE_WRITE	__pgprot(_PAGE_BASE | _PAGE_READ | _PAGE_WRITE | \
+@@ -71,6 +76,7 @@
+ 
+ #define _PAGE_CHG_MASK	(~(unsigned long) \
+ 				(_PAGE_PRESENT | _PAGE_READ | _PAGE_WRITE | \
++				_PAGE_VALID | _PAGE_DIRTY | \
+ 				_CACHE_MASK | _PAGE_GLOBAL))
+ 
+ #define MAX_SWAPFILES_CHECK() \
+@@ -248,8 +254,20 @@ static inline pgprot_t pgprot_writecombine(pgprot_t _prot)
+ 
+ static inline pte_t pte_modify(pte_t pte, pgprot_t newprot)
+ {
+-	return __pte((pte_val(pte) & _PAGE_CHG_MASK) |
+-		     (pgprot_val(newprot)));
++	unsigned long val = (pte_val(pte) & _PAGE_CHG_MASK) |
++			    pgprot_val(newprot);
++
++	/*
++	 * VALID and DIRTY are what the MMU checks.  Derive them from the new
++	 * protection, as pte_mkyoung() and pte_mkdirty() do, instead of
++	 * keeping the old ones, which would leave a page made PROT_NONE or
++	 * read-only accessible to the hardware.
++	 */
++	if ((val & _PAGE_ACCESSED) && (val & _PAGE_READ))
++		val |= _PAGE_VALID;
++	if ((val & _PAGE_MODIFIED) && (val & _PAGE_WRITE))
++		val |= _PAGE_DIRTY;
++	return __pte(val);
+ }
+ 
+ extern pgd_t swapper_pg_dir[PTRS_PER_PGD];

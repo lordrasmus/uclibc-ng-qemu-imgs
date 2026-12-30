@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ramin Moussavi <ramin.moussavi@yacoub.de>
+Date: Thu, 22 Oct 2026 19:41:19 +0200
+Subject: [PATCH] csky: add exception table entries for the cmpxchg trap
+
+csky_cmpxchg, the trap 2 handler that does compare-and-exchange for
+user space, loads and stores at a user address in kernel mode.  The
+only fault it is prepared for is a TLB-modified fault on the store,
+which csky_cmpxchg_fixup() turns into a retry from the load.  Any
+fault do_page_fault() cannot resolve goes to no_context(), and with
+no exception table entry for these instructions the kernel oopses:
+
+  Unable to handle kernel paging request at virtual addr 0x716b9000,
+  pc: 0x8000898a
+  PC: 0x8000898a (csky_cmpxchg_ldw+0x0/0x6)
+  ...
+  [<8000a5fa>] do_page_fault+0x206/0x2fc
+  [<800085b8>] csky_pagefault+0x78/0x80
+  [<80008986>] csky_cmpxchg+0x1e/0x22
+
+That happens when a fatal signal is pending while the fault is
+handled, as fault_signal_pending() then sends a kernel-mode fault to
+no_context(), and when the address is not mapped at all.  On CPUs
+without ldex/stex every user-space atomic goes through this trap, the
+C library's and libgcc's __sync_*, so a process that is SIGKILLed
+while it takes a fault in there brings the kernel down.  uClibc-ng's
+test of pthread cancellation hits it reliably: system() forks, the
+child's atomics fault on copy-on-write pages, and the cancelled
+parent's cleanup SIGKILLs the child.  Under QEMU it oopsed in 89 of
+168 runs on v7.3, and in 3 of 65 on v6.5.10.
+
+Add exception table entries for the load and the store, for the
+ldex/stex variant as well, pointing at a fixup that reports "not
+exchanged" and leaves the trap the normal way.  A pending signal is
+then delivered on the way back to user space, and for a bad address
+the caller's retry loop faults on it in user mode and gets SIGSEGV.
+With this, 0 oopses in 154 runs.
+
+Signed-off-by: Ramin Moussavi <ramin.moussavi@yacoub.de>
+---
+ arch/csky/kernel/atomic.S | 25 +++++++++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+
+diff --git a/arch/csky/kernel/atomic.S b/arch/csky/kernel/atomic.S
+index e73e548f78559..dcdd5bd1fd985 100644
+--- a/arch/csky/kernel/atomic.S
++++ b/arch/csky/kernel/atomic.S
+@@ -35,6 +35,7 @@ ENTRY(csky_cmpxchg)
+ 	cmpne	a0, a3
+ 	bt16	2f
+ 	mov	a3, a1
++8:
+ 	stex	a3, (a2)
+ 	bez	a3, 1b
+ 2:
+@@ -49,6 +50,7 @@ GLOBAL(csky_cmpxchg_stw)
+ 3:
+ #endif
+ 	mvc	a0
++5:
+ 	ldw	a3, (sp, 0)
+ 	mtcr	a3, epc
+ 	ldw     a3, (sp, 4)
+@@ -58,4 +60,27 @@ GLOBAL(csky_cmpxchg_stw)
+ 	addi	sp, 16
+ 	KSPTOUSP
+ 	rte
++
++	/*
++	 * The load and the store touch user memory.  When the page fault
++	 * handler cannot resolve a fault there, because a fatal signal is
++	 * pending or the address is not mapped, it goes to the exception
++	 * table, as for any other user access.  Report "not exchanged" and
++	 * return: a pending signal is delivered on the way to user mode, and
++	 * the caller's retry loop faults on the bad address in user mode.
++	 */
++6:
++	movi	a0, 1
++	br	5b
++
++	.section __ex_table, "a"
++	.align	2
++#ifdef CONFIG_CPU_HAS_LDSTEX
++	.long	1b, 6b
++	.long	8b, 6b
++#else
++	.long	csky_cmpxchg_ldw, 6b
++	.long	csky_cmpxchg_stw, 6b
++#endif
++	.previous
+ END(csky_cmpxchg)

@@ -5,6 +5,7 @@
 # None of the patches is upstream yet.
 #
 # 1. "csky: add exception table entries for the cmpxchg trap"
+#    kernel-csky-cmpxchg-extable.patch
 #
 # On CPUs without ldex/stex (the ck810 here) every user-space atomic
 # goes through trap 2, csky_cmpxchg, which loads and stores the user word in
@@ -16,6 +17,7 @@
 # cancelled parent's cleanup SIGKILLs it.
 #
 # 2. "csky: mm: make PROT_NONE ptes present and drop stale hardware bits"
+#    kernel-csky-prot-none.patch
 #
 # csky's PAGE_NONE was a software marker without _PAGE_PRESENT, so the core
 # mm took a PROT_NONE pte for a swap entry ("BUG: Bad rss-counter state ...
@@ -27,6 +29,7 @@
 # mips does, and recomputes the hardware bits in pte_modify().
 #
 # 3. kernel-csky-7.3.img only: "csky: irq_work raises an interrupt only on SMP"
+#    kernel-csky-irq-work.patch
 #
 # csky's arch_irq_work_has_interrupt() returns true even on uniprocessor kernels, where arch_irq_work_raise() is
 # the empty default, so a queued irq_work never runs.  Since v7.0-rc6

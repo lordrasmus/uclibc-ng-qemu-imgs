@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ramin Moussavi <ramin.moussavi@yacoub.de>
+Date: Thu, 22 Oct 2026 22:31:20 +0200
+Subject: [PATCH] csky: irq_work raises an interrupt only on SMP
+
+arch_irq_work_has_interrupt() returns true unconditionally, but
+arch_irq_work_raise() lives in arch/csky/kernel/smp.c, which is built
+only with CONFIG_SMP.  On a uniprocessor kernel irq_work_queue() then
+calls the empty weak arch_irq_work_raise(), and because the arch claims
+to have an interrupt, irq_work_tick() does not run the raised list
+either: a queued irq_work never runs.
+
+Since commit a6fc88b22bc8 ("srcu: Use irq_work to start GP in tiny
+SRCU"), Tiny SRCU starts every grace period through an irq_work, so on
+a uniprocessor csky kernel synchronize_srcu() never returns.  close()
+of an inotify file descriptor waits for an SRCU grace period in
+fsnotify_wait_marks_destroyed() and hangs; uClibc-ng's tst-inotify
+times out on v7.0-rc6 and later, and bisecting from v6.5 to v7.3 ends
+at that commit.
+
+Report an interrupt only when there is one, as riscv does.  With this,
+close() returns at once again.
+
+Fixes: a6fc88b22bc8 ("srcu: Use irq_work to start GP in tiny SRCU")
+Signed-off-by: Ramin Moussavi <ramin.moussavi@yacoub.de>
+---
+ arch/csky/include/asm/irq_work.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/arch/csky/include/asm/irq_work.h b/arch/csky/include/asm/irq_work.h
+index d39fcc1f5395f..da7640c1c851d 100644
+--- a/arch/csky/include/asm/irq_work.h
++++ b/arch/csky/include/asm/irq_work.h
+@@ -5,7 +5,7 @@
+ 
+ static inline bool arch_irq_work_has_interrupt(void)
+ {
+-	return true;
++	return IS_ENABLED(CONFIG_SMP);
+ }
+ 
+ #endif /* __ASM_CSKY_IRQ_WORK_H */
